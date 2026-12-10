@@ -12,6 +12,7 @@ import * as grpc from "@grpc/grpc-js";
 import { consultarZona, reservar } from "./grpc-client";
 import { validarDatos, validarPlaca } from "./validaciones";
 import { registros, generarHuella } from "./idempotencia";
+import { DIAS_POR_DEFECTO, ejecutarReporte, MAX_DIAS } from "./reporte";
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 3000);
@@ -154,6 +155,42 @@ app.post("/reservas", async (req, res) => {
   } catch (error) {
     registro.estado = "pendiente";
     responderError(res, error);
+  }
+});
+
+// Simular la demanda de la temporada fuera del hilo de la API.
+app.get("/reporte", async (req, res) => {
+  const parametro = req.query.n;
+  let n = DIAS_POR_DEFECTO;
+  if (parametro !== undefined) {
+    n = typeof parametro === "string" && /^\d+$/.test(parametro) ? Number(parametro) : NaN;
+  }
+
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_DIAS) {
+    res.status(400).json({
+      error: "DATOS_INVALIDOS",
+      motivo: `n debe ser un entero entre 1 y ${MAX_DIAS}`,
+    });
+    return;
+  }
+
+  const cancelacion = new AbortController();
+  const cancelar = () => cancelacion.abort();
+  res.once("close", cancelar);
+  const inicio = performance.now();
+
+  try {
+    const reporte = await ejecutarReporte(n, cancelacion.signal);
+    res.status(200).json({
+      ...reporte,
+      duracionMs: Math.round(performance.now() - inicio),
+    });
+  } catch (error) {
+    if (!cancelacion.signal.aborted) {
+      responderError(res, error);
+    }
+  } finally {
+    res.off("close", cancelar);
   }
 });
 
