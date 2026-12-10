@@ -1,0 +1,46 @@
+name: parkzone-mall
+
+services:
+  parking-core:
+    build: .
+    command: ["node", "dist/parking-core/src/index.js"]
+    environment:
+      GRPC_PORT: "50051"
+      HEALTH_PORT: "3001"
+      RETARDO_MS: "${RETARDO_MS:-0}"
+    ports:
+      - "3001:3001"
+    expose:
+      - "50051"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  parking-api:
+    build: .
+    command: ["node", "dist/parking-api/src/index.js"]
+    depends_on:
+      parking-core:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      GRPC_ADDRESS: "parking-core:50051"
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
