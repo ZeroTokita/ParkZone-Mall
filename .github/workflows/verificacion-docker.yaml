@@ -1,0 +1,86 @@
+name: Verificacion de Docker Compose
+
+on:
+  push:
+    branches:
+      - verificacion-docker
+
+permissions:
+  contents: read
+
+jobs:
+  contenedores:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Construir y esperar healthchecks
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 120
+          docker compose ps
+          for servicio in parking-api parking-core; do
+            estado=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q "$servicio")")
+            test "$estado" = healthy
+            printf '%s: %s\n' "$servicio" "$estado"
+          done
+
+      - name: Verificar HTTP y gRPC desde los contenedores
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const api = "http://127.0.0.1:3000";
+          async function comprobar(url, status, init) {
+            const inicio = performance.now();
+            const respuesta = await fetch(url, { ...init, signal: AbortSignal.timeout(10000) });
+            const cuerpo = await respuesta.json();
+            console.log(JSON.stringify({
+              fecha: new Date().toISOString(),
+              metodo: init?.method ?? "GET", url,
+              encabezados: init?.headers,
+              solicitud: init?.body && JSON.parse(init.body),
+              status: respuesta.status,
+              duracionMs: Math.round(performance.now() - inicio),
+              respuesta: cuerpo,
+            }));
+            assert.equal(respuesta.status, status);
+            return cuerpo;
+          }
+          async function verificar() {
+            const salud = await comprobar(api + "/health", 200);
+            assert.deepEqual(salud, {
+              status: "ok", servicio: "parking-api", sistema: "ParkZone Mall", rev: "TGA-7",
+            });
+            const core = await comprobar("http://127.0.0.1:3001/health", 200);
+            assert.equal(core.servicio, "parking-core");
+            const zona = api + "/zonas/ZONA-A";
+            const antes = await comprobar(zona, 200);
+            assert.equal(antes.disponible, 60);
+            const datos = { zona: "ZONA-A", horas: 4, solicitante: "Prueba Docker", placa: "ABC-1234" };
+            const reserva = await comprobar(api + "/reservas", 201, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "Idempotency-Key": "compose-prueba-04" },
+              body: JSON.stringify(datos),
+            });
+            assert.equal(typeof reserva.id, "string");
+            assert.ok(reserva.id);
+            assert.equal(reserva.disponible, 56);
+            const despues = await comprobar(zona, 200);
+            assert.equal(despues.disponible, 56);
+            const reporte = await comprobar(api + "/reporte?n=50000", 200);
+            assert.equal(reporte.registros, 50000);
+            assert.deepEqual(reporte.recursos.map(recurso => recurso.id), ["ZONA-A", "ZONA-B", "ZONA-C"]);
+          }
+          verificar().catch(error => { console.error(error); process.exitCode = 1; });
+          NODE
+
+      - name: Mostrar logs ante un fallo
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Detener la prueba
+        if: always()
+        run: docker compose down --remove-orphans
