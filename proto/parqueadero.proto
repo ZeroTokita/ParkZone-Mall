@@ -1,0 +1,35 @@
+
+syntax = "proto3";
+
+package parqueadero;
+
+service Parqueadero {
+  rpc ConsultarZona (SolicitudZona) returns (Zona);
+  rpc Reservar (SolicitudReserva) returns (Reserva);
+}
+
+message SolicitudZona {
+  string id = 1;
+}
+
+message Zona {
+  string id = 1;
+  int32 disponible = 2;
+}
+
+message SolicitudReserva {
+  string zona = 1;
+  int32 horas = 2;
+  string solicitante = 3;
+  string placa = 4;
+  string clave = 5;
+}
+
+message Reserva {
+  string id = 1;
+  string zona = 2;
+  int32 horas = 3;
+  string solicitante = 4;
+  string placa = 5;
+  int32 disponible = 6;
+}
